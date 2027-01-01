@@ -1,0 +1,9 @@
+# smart-doc-rust configuration example (actix-web)
+projectName = "actix-demo"
+sourceRoots = ["src"]
+framework = "actix"
+serverUrl = "http://localhost:8080"
+baseUrl = "http://localhost:8080"
+outputDir = "target/smart-doc"
+formats = ["markdown", "html", "openapi", "postman"]
+exclude = []

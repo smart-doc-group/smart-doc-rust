@@ -1,0 +1,13 @@
+[package]
+name = "smart-doc-framework"
+description = "smart-doc-rust framework adapters: route extraction for axum, actix-web and custom annotations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+smart-doc-core.workspace = true
+smart-doc-parser.workspace = true
+smart-doc-resolver.workspace = true
+syn.workspace = true

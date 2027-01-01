@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["examples"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/shalousun/smart-doc-rust"
+
+[workspace.dependencies]
+smart-doc-core = { path = "crates/smart-doc-core" }
+smart-doc-parser = { path = "crates/smart-doc-parser" }
+smart-doc-resolver = { path = "crates/smart-doc-resolver" }
+smart-doc-framework = { path = "crates/smart-doc-framework" }
+smart-doc-generator = { path = "crates/smart-doc-generator" }
+smart-doc-mock = { path = "crates/smart-doc-mock" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+syn = { version = "2", features = ["full", "extra-traits", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+walkdir = "2"
+toml = "0.8"
