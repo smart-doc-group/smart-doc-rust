@@ -19,3 +19,21 @@ pub struct CreateOrderRequest {
     /// Note from the buyer
     pub remark: Option<String>,
 }
+
+/// Order search query
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderSearchQuery {
+    /// Keyword matched against order remarks
+    pub keyword: Option<String>,
+    /// Order status filter
+    pub status: Option<OrderStatus>,
+    /// Tag filter (repeatable)
+    pub tags: Option<Vec<String>>,
+    /// Minimum total amount (in cents)
+    pub min_total_cents: Option<i64>,
+    /// Page number, starting from 1
+    pub page: i32,
+    /// Page size
+    pub size: Option<i32>,
+}

@@ -35,14 +35,14 @@ fn run(cli: Cli) -> Result<bool> {
         Command::Generate(args) => {
             let mut config = Config::load(&cli.config)?;
             if let Some(dir) = args.output_dir {
-                config.output_dir = dir;
+                config.output.directory = dir;
             }
             if !args.formats.is_empty() {
-                config.formats = args.formats;
+                config.output.formats = args.formats;
             }
             if let Some(framework) = args.framework {
                 let parsed: FrameworkKind = framework.parse().map_err(Error::Config)?;
-                config.framework = parsed;
+                config.framework.name = parsed;
             }
             commands::generate(&config)?;
             Ok(true)

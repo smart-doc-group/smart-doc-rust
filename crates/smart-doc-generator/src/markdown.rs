@@ -1,6 +1,7 @@
 //! Markdown documentation generation aligned with the smart-doc REST API Markdown
 //! template (`AllInOne.md` / `ApiDoc.md` from the Java smart-doc project)
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use serde_json::Value;
@@ -21,29 +22,48 @@ const PARAM_PREFIX: &str = "└─";
 /// Maximum nesting depth when flattening data models
 const MAX_DEPTH: usize = 5;
 
-/// Generate Markdown API documentation
+/// Sorted unique group names present in the document
+pub fn groups(doc: &ApiDoc) -> Vec<String> {
+    let mut groups: Vec<String> = doc.apis.iter().map(|a| a.group.clone()).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    groups
+}
+
+/// Generate Markdown API documentation (single AllInOne file)
 pub fn generate(doc: &ApiDoc, config: &Config) -> String {
     let mut out = String::new();
     if !doc.project_name.is_empty() {
         let _ = writeln!(out, "# {}\n", doc.project_name);
     }
 
-    let mock = MockGenerator::new(&config.mock);
-    let mut groups: Vec<&str> = doc.apis.iter().map(|a| a.group.as_str()).collect();
-    groups.sort_unstable();
-    groups.dedup();
+    let mock = MockGenerator::new(&config.mock).with_types(config.types.clone());
+    let groups = groups(doc);
     // Like smart-doc's `apiDocListOnlyHasDefaultGroup`: omit the group heading
     // when all endpoints belong to a single group
     let has_multiple_groups = groups.len() > 1;
 
-    for group in groups {
+    for group in &groups {
         if has_multiple_groups {
-            let heading = if group.is_empty() { "Ungrouped" } else { group };
+            let heading = if group.is_empty() { "Ungrouped" } else { group.as_str() };
             let _ = writeln!(out, "# {heading}\n");
         }
-        for api in doc.apis.iter().filter(|a| a.group == group) {
+        for api in doc.apis.iter().filter(|a| a.group == *group) {
             render_api(&mut out, api, doc, config, &mock);
         }
+    }
+    out
+}
+
+/// Generate a Markdown document for a single group (`<group>Api.md`), following
+/// smart-doc's per-controller `ApiDoc.md` template: `# {group}` then `## {endpoint}`
+pub fn generate_group(doc: &ApiDoc, config: &Config, group: &str) -> String {
+    let mut out = String::new();
+    let heading = if group.is_empty() { "Ungrouped" } else { group };
+    let _ = writeln!(out, "# {heading}\n");
+    let mock = MockGenerator::new(&config.mock).with_types(config.types.clone());
+    for api in doc.apis.iter().filter(|a| a.group == group) {
+        render_api(&mut out, api, doc, config, &mock);
     }
     out
 }
@@ -65,47 +85,51 @@ fn render_api(out: &mut String, api: &Api, doc: &ApiDoc, config: &Config, mock: 
 
     let _ = writeln!(out, "**URL:** {}\n", full_url(api, config));
     let _ = writeln!(out, "**Type:** {}\n", api.method);
-    let _ = writeln!(out, "**Content-Type:** {CONTENT_TYPE}\n");
+    let _ = writeln!(out, "**Content-Type:** {}\n", content_type_of(api));
     if !detail.is_empty() {
         let _ = writeln!(out, "**Description:** {detail}\n");
     }
 
     if !api.headers.is_empty() {
-        let rows = flatten_fields(&api.headers, doc, mock);
+        let rows = flatten_fields(&api.headers, doc, mock, &config.types);
         render_param_table(out, "Request-headers:", "Header", &rows);
     }
     if !api.path_variables.is_empty() {
-        let rows = flatten_fields(&api.path_variables, doc, mock);
+        let rows = flatten_fields(&api.path_variables, doc, mock, &config.types);
         render_param_table(out, "Path-parameters:", "Parameter", &rows);
     }
     if !api.query_params.is_empty() {
-        let rows = flatten_fields(&api.query_params, doc, mock);
+        let rows = flatten_fields(&api.query_params, doc, mock, &config.types);
         render_param_table(out, "Query-parameters:", "Parameter", &rows);
     }
     if let Some(body) = &api.request_body {
         if !body.fields.is_empty() {
-            let rows = flatten_fields(&body.fields, doc, mock);
+            let rows = flatten_fields(&body.fields, doc, mock, &config.types);
             render_param_table(out, "Body-parameters:", "Parameter", &rows);
         }
     }
 
-    let _ = writeln!(
-        out,
-        "**Request-example:**\n```bash\n{}\n```\n",
-        build_curl(api, doc, config, mock)
-    );
+    if config.mock.enabled {
+        let _ = writeln!(
+            out,
+            "**Request-example:**\n```bash\n{}\n```\n",
+            build_curl(api, doc, config, mock)
+        );
+    }
 
     if let Some(body) = api.responses.iter().find_map(|r| r.body.as_ref()) {
         if !body.fields.is_empty() {
-            let rows = flatten_fields(&body.fields, doc, mock);
+            let rows = flatten_fields(&body.fields, doc, mock, &config.types);
             render_response_fields(out, &rows);
         }
-        let example = mock.mock_schema(body, &doc.schemas);
-        let _ = writeln!(
-            out,
-            "**Response-example:**\n```json\n{}\n```\n",
-            serde_json::to_string_pretty(&example).unwrap_or_default()
-        );
+        if config.mock.enabled {
+            let example = mock.mock_schema(body, &doc.schemas);
+            let _ = writeln!(
+                out,
+                "**Response-example:**\n```json\n{}\n```\n",
+                serde_json::to_string_pretty(&example).unwrap_or_default()
+            );
+        }
     }
 }
 
@@ -120,17 +144,26 @@ struct Row {
 
 /// Flatten fields into table rows, expanding nested object / array-of-object fields
 /// with tree prefixes (`&nbsp;...└─name`), like smart-doc does
-fn flatten_fields(fields: &[Field], doc: &ApiDoc, mock: &MockGenerator) -> Vec<Row> {
+fn flatten_fields(
+    fields: &[Field],
+    doc: &ApiDoc,
+    mock: &MockGenerator,
+    types: &BTreeMap<String, String>,
+) -> Vec<Row> {
     let mut rows = Vec::new();
-    flatten_into(fields, doc, mock, 0, &mut rows);
+    let mut stack = Vec::new();
+    flatten_into(fields, doc, mock, types, 0, &mut stack, &mut rows);
     rows
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flatten_into(
     fields: &[Field],
     doc: &ApiDoc,
     mock: &MockGenerator,
+    types: &BTreeMap<String, String>,
     depth: usize,
+    stack: &mut Vec<String>,
     out: &mut Vec<Row>,
 ) {
     for field in fields {
@@ -138,7 +171,7 @@ fn flatten_into(
         let (ty_display, child_ty) = if inner.is_vec() {
             ("array".to_string(), inner.inner())
         } else {
-            (md_type(inner, doc), Some(inner))
+            (md_type(inner, doc, types), Some(inner))
         };
         let name = if depth == 0 {
             field.name.clone()
@@ -163,9 +196,17 @@ fn flatten_into(
         }
         // Expand named struct types (also the item type of `Vec<T>`) into child rows
         if let Some(child) = child_ty {
-            if let Some(schema) = doc.schemas.get(&child.name) {
+            // Look up instantiated schemas for generic types, e.g. `Page<Order>`
+            let key = child.type_key();
+            // Circular reference: do not expand a schema that is already being expanded
+            if stack.iter().any(|name| name == &key) {
+                continue;
+            }
+            if let Some(schema) = doc.schemas.get(&key) {
                 if !schema.is_enum() && !schema.fields.is_empty() {
-                    flatten_into(&schema.fields, doc, mock, depth + 1, out);
+                    stack.push(key);
+                    flatten_into(&schema.fields, doc, mock, types, depth + 1, stack, out);
+                    stack.pop();
                 }
             }
         }
@@ -230,7 +271,7 @@ fn build_curl(api: &Api, doc: &ApiDoc, config: &Config, mock: &MockGenerator) ->
     if url.starts_with("https") {
         cmd.push_str(" -k");
     }
-    cmd.push_str(&format!(" -H \"Content-Type: {CONTENT_TYPE}\""));
+    cmd.push_str(&format!(" -H \"Content-Type: {}\"", content_type_of(api)));
     for header in &api.headers {
         let value = example_value(header, doc, mock);
         if value.is_empty() {
@@ -241,23 +282,39 @@ fn build_curl(api: &Api, doc: &ApiDoc, config: &Config, mock: &MockGenerator) ->
     }
     cmd.push_str(&format!(" -i '{url}'"));
     if let Some(body) = &api.request_body {
-        // Pretty-printed JSON body, matching smart-doc's request example
-        let json =
-            serde_json::to_string_pretty(&mock.mock_schema(body, &doc.schemas)).unwrap_or_default();
-        let escaped = json.replace('\'', "'\\''");
+        let data = if is_form(api) {
+            // url-encoded form body: `name=value&name=value`
+            body.fields
+                .iter()
+                .map(|field| format!("{}={}", field.name, example_value(field, doc, mock)))
+                .collect::<Vec<_>>()
+                .join("&")
+        } else {
+            // Pretty-printed JSON body, matching smart-doc's request example
+            serde_json::to_string_pretty(&mock.mock_schema(body, &doc.schemas)).unwrap_or_default()
+        };
+        let escaped = data.replace('\'', "'\\''");
         cmd.push_str(&format!(" --data '{escaped}'"));
     }
     cmd
 }
 
+/// Effective request content type of an endpoint
+fn content_type_of(api: &Api) -> &str {
+    if api.content_type.is_empty() {
+        CONTENT_TYPE
+    } else {
+        api.content_type.as_str()
+    }
+}
+
+fn is_form(api: &Api) -> bool {
+    api.content_type.starts_with("application/x-www-form-urlencoded")
+}
+
 /// Full request URL for the `**URL:**` line: server address + path template
 fn full_url(api: &Api, config: &Config) -> String {
-    let base = if config.server_url.is_empty() {
-        config.base_url.as_str()
-    } else {
-        config.server_url.as_str()
-    };
-    let base = base.trim_end_matches('/');
+    let base = config.server.url.trim_end_matches('/');
     if base.is_empty() {
         api.path.clone()
     } else {
@@ -287,12 +344,7 @@ fn build_url(api: &Api, doc: &ApiDoc, config: &Config, mock: &MockGenerator) -> 
         path.push(if path.contains('?') { '&' } else { '?' });
         path.push_str(&query.join("&"));
     }
-    let base = if config.server_url.is_empty() {
-        config.base_url.as_str()
-    } else {
-        config.server_url.as_str()
-    };
-    let base = base.trim_end_matches('/');
+    let base = config.server.url.trim_end_matches('/');
     if base.is_empty() {
         path
     } else {
@@ -301,8 +353,9 @@ fn build_url(api: &Api, doc: &ApiDoc, config: &Config, mock: &MockGenerator) -> 
 }
 
 /// Display type for tables, using smart-doc style names
-/// (`string`, `int32`, `int64`, `boolean`, `object`, `array`, ...)
-fn md_type(ty: &TypeRef, doc: &ApiDoc) -> String {
+/// (`string`, `int32`, `int64`, `boolean`, `object`, `array`, ...);
+/// `[types]` mappings from the config take priority (e.g. `Uuid = "string:uuid"`)
+fn md_type(ty: &TypeRef, doc: &ApiDoc, types: &BTreeMap<String, String>) -> String {
     let ty = ty.strip_option();
     if ty.is_vec() {
         return "array".to_string();
@@ -310,8 +363,12 @@ fn md_type(ty: &TypeRef, doc: &ApiDoc) -> String {
     if ty.is_map() {
         return "object".to_string();
     }
+    if let Some(spec) = types.get(&ty.name) {
+        return spec.split(':').next().unwrap_or("string").to_string();
+    }
     match ty.name.as_str() {
-        "String" | "str" | "char" => "string".to_string(),
+        "String" | "str" | "char" | "DateTime" | "NaiveDateTime" | "NaiveDate" | "NaiveTime"
+        | "Uuid" => "string".to_string(),
         "bool" => "boolean".to_string(),
         "i8" | "i16" | "i32" | "u8" | "u16" | "u32" | "isize" | "usize" => "int32".to_string(),
         "i64" | "u64" | "i128" | "u128" => "int64".to_string(),
@@ -523,6 +580,50 @@ mod tests {
         // Only one group -> no group heading, like smart-doc's default group handling
         assert!(!md.contains("# user\n"));
         assert!(md.contains("## ~~Get user~~"));
+    }
+
+    #[test]
+    fn circular_reference_is_not_expanded_repeatedly() {
+        let doc = ApiDoc {
+            schemas: std::collections::BTreeMap::from([(
+                "Category".to_string(),
+                Schema {
+                    name: "Category".to_string(),
+                    fields: vec![
+                        field("id", TypeRef::new("i64"), true, "Category ID"),
+                        field("children", TypeRef::vec(TypeRef::new("Category")), true, "Child categories"),
+                    ],
+                    ..Default::default()
+                },
+            )]),
+            apis: vec![Api {
+                name: "tree".to_string(),
+                method: HttpMethod::Get,
+                path: "/categories".to_string(),
+                responses: vec![ApiResponse {
+                    status: 200,
+                    description: "OK".to_string(),
+                    body: doc_schema_category(),
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let md = generate(&doc, &Config::default());
+        // `children` is expanded one level, then the self-reference stops
+        assert_eq!(md.matches("└─id").count(), 1);
+        assert_eq!(md.matches("└─children").count(), 1);
+    }
+
+    fn doc_schema_category() -> Option<Schema> {
+        Some(Schema {
+            name: "Category".to_string(),
+            fields: vec![
+                field("id", TypeRef::new("i64"), true, "Category ID"),
+                field("children", TypeRef::vec(TypeRef::new("Category")), true, "Child categories"),
+            ],
+            ..Default::default()
+        })
     }
 
     #[test]

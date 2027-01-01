@@ -1,16 +1,70 @@
 # smart-doc-rust configuration example (copy to smart-doc.toml and adjust as needed)
-projectName = "my-project"
+
+[project]
+name = "my-project"
+version = "1.0.0"
+description = "My project API documentation"
+
+[server]
+url = "http://localhost:8080"
+# Base path prepended to every endpoint path (optional)
+base_path = ""
+
+[scan]
 # Relative paths are resolved against this file's directory
-sourceRoots = ["src"]
-# Options: axum | actix | custom | auto
-framework = "auto"
-serverUrl = "http://localhost:8080"
-baseUrl = "http://localhost:8080"
-outputDir = "target/smart-doc"
+include = ["src"]
+exclude = ["src/tests", "src/mock"]
+
+[framework]
+# Options: auto | axum | actix | custom
+name = "custom"
+
+# Route macro name -> HTTP method (used by the custom framework adapter)
+[framework.routes]
+get = "GET"
+post = "POST"
+put = "PUT"
+delete = "DELETE"
+patch = "PATCH"
+
+# Macros marking a controller (inline module or impl block);
+# the first string argument is a path prefix for the routes inside
+[framework.controller]
+macros = ["controller", "rest_controller"]
+
+# Extractor type name -> data location: body | query | path | form | header
+[framework.extractors]
+Json = "body"
+Query = "query"
+Path = "path"
+Form = "form"
+Header = "header"
+
+# Wrapper types unwrapped to find the response body
+[framework.response]
+transparent_wrappers = ["Json"]
+result_types = ["Result", "AppResult"]
+
+# Handler parameter types to ignore
+[framework.ignore]
+types = ["State", "Extension", "HttpRequest", "DatabaseConnection"]
+
+# Doc type mapping: Rust type name -> "base" or "base:format"
+[types]
+Uuid = "string:uuid"
+DateTime = "string:date-time"
+Decimal = "string:decimal"
+
+[output]
+directory = "target/smart-doc"
 # Options: markdown | html | openapi | postman
 formats = ["markdown", "html", "openapi", "postman"]
-# Path fragments to exclude
-exclude = ["tests"]
+# true: single Markdown file; false: one `<group>Api.md` per handler group
+all_in_one = true
+
+[mock]
+enabled = true
+locale = "en"
 
 # Global request headers applied to every endpoint (optional, same keys as smart-doc)
 # [[requestHeaders]]
@@ -19,7 +73,3 @@ exclude = ["tests"]
 # desc = "Authentication token"
 # value = "kk"
 # required = false
-
-[mock]
-useExampleTag = true
-maxDepth = 5

@@ -1,12 +1,22 @@
 # smart-doc-rust configuration example (actix-web)
-projectName = "actix-demo"
-sourceRoots = ["src"]
-framework = "actix"
-serverUrl = "http://localhost:8080"
-baseUrl = "http://localhost:8080"
-outputDir = "target/smart-doc"
+
+[project]
+name = "actix-demo"
+version = "1.0.0"
+description = "Actix-web demo API"
+
+[server]
+url = "http://localhost:8080"
+
+[scan]
+include = ["src"]
+
+[framework]
+name = "actix"
+
+[output]
+directory = "target/smart-doc"
 formats = ["markdown", "html", "openapi", "postman"]
-exclude = []
 
 # Global request headers applied to every endpoint (same keys as smart-doc's `requestHeaders`)
 [[requestHeaders]]

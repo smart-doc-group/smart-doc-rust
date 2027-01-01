@@ -77,6 +77,15 @@ impl SymbolTable {
                 }
                 // Substitute generic parameters, e.g. `T` -> `Product` in `Page<Product>`
                 let ty = env.substitute(&to_type_ref(&field.ty));
+                // `#[serde(flatten)]`: inline the fields of the flattened struct
+                // (the Rust equivalent of inheriting shared base fields)
+                if attr.flatten {
+                    let base_ty = ty.strip_option();
+                    if let Some(base) = self.schema_with_args(&base_ty.name, &base_ty.generics) {
+                        fields.extend(base.fields);
+                        continue;
+                    }
+                }
                 let tags = parse_tags(&field.attrs);
                 let required = !ty.is_option() && !attr.default;
                 fields.push(Field {
@@ -249,5 +258,72 @@ mod tests {
         // Vec<T> resolves to the item schema
         let items = TypeRef::vec(TypeRef::new("Product"));
         assert_eq!(table.schema_of(&items).unwrap().name, "Product");
+    }
+
+    #[test]
+    fn camel_case_request_dto_schema() {
+        let file: syn::File = syn::parse_str(
+            r#"
+            /// Create user request
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            pub struct CreateUserReq {
+                /// Username
+                pub user_name: String,
+                /// Email address
+                pub email: String,
+                /// Age (optional)
+                pub age: Option<u32>,
+            }
+            "#,
+        )
+        .unwrap();
+        let mut table = SymbolTable::new();
+        for def in smart_doc_parser::ast::extract_structs(&file, Path::new("src/users.rs")) {
+            table.insert_struct(def);
+        }
+        let schema = table.schema("CreateUserReq").unwrap();
+        let names: Vec<&str> = schema.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["userName", "email", "age"]);
+        assert!(schema.fields[0].required);
+        assert!(schema.fields[1].required);
+        // `Option<u32>` marks the field as optional
+        assert!(!schema.fields[2].required);
+        assert_eq!(schema.fields[2].ty.name, "Option");
+        assert_eq!(schema.fields[2].ty.inner().unwrap().name, "u32");
+    }
+
+    #[test]
+    fn flattens_serde_flatten_fields() {
+        let file: syn::File = syn::parse_str(
+            r#"
+            /// Base entity
+            pub struct BaseEntity {
+                /// Record ID
+                pub id: i64,
+                /// Creation time
+                pub created_at: String,
+            }
+
+            /// Device
+            #[serde(rename_all = "camelCase")]
+            pub struct Device {
+                #[serde(flatten)]
+                pub base: BaseEntity,
+                /// Display name
+                pub name: String,
+            }
+            "#,
+        )
+        .unwrap();
+        let mut table = SymbolTable::new();
+        for def in smart_doc_parser::ast::extract_structs(&file, Path::new("src/device.rs")) {
+            table.insert_struct(def);
+        }
+        let schema = table.schema("Device").unwrap();
+        let names: Vec<&str> = schema.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["id", "created_at", "name"]);
+        // Flattened fields keep their own docs
+        assert_eq!(schema.fields[0].description, "Record ID");
     }
 }

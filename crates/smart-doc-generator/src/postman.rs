@@ -8,12 +8,8 @@ use smart_doc_mock::MockGenerator;
 
 /// Generate a Postman Collection v2.1 JSON document
 pub fn generate(doc: &ApiDoc, config: &Config) -> Result<String> {
-    let mock = MockGenerator::new(&config.mock);
-    let base = if config.base_url.is_empty() {
-        config.server_url.trim_end_matches('/')
-    } else {
-        config.base_url.trim_end_matches('/')
-    };
+    let mock = MockGenerator::new(&config.mock).with_types(config.types.clone());
+    let base = config.server.url.trim_end_matches('/');
 
     let mut groups: Vec<&str> = doc.apis.iter().map(|a| a.group.as_str()).collect();
     groups.sort_unstable();
@@ -60,12 +56,36 @@ fn item_json(api: &Api, doc: &ApiDoc, mock: &MockGenerator, base: &str) -> Value
 
     if let Some(body) = &api.request_body {
         let example = mock.mock_schema(body, &doc.schemas);
-        request["header"] = json!([{ "key": "Content-Type", "value": "application/json" }]);
-        request["body"] = json!({
-            "mode": "raw",
-            "raw": serde_json::to_string_pretty(&example).unwrap_or_default(),
-            "options": { "raw": { "language": "json" } },
-        });
+        let content_type = if api.content_type.is_empty() {
+            "application/json"
+        } else {
+            api.content_type.as_str()
+        };
+        request["header"] = json!([{ "key": "Content-Type", "value": content_type }]);
+        if content_type.starts_with("application/x-www-form-urlencoded") {
+            // Form bodies are sent as urlencoded key/value pairs
+            let fields: Vec<Value> = example
+                .as_object()
+                .map(|obj| {
+                    obj.iter()
+                        .map(|(key, value)| {
+                            let value = match value {
+                                Value::String(s) => s.clone(),
+                                other => other.to_string(),
+                            };
+                            json!({ "key": key, "value": value })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            request["body"] = json!({ "mode": "urlencoded", "urlencoded": fields });
+        } else {
+            request["body"] = json!({
+                "mode": "raw",
+                "raw": serde_json::to_string_pretty(&example).unwrap_or_default(),
+                "options": { "raw": { "language": "json" } },
+            });
+        }
     }
 
     json!({

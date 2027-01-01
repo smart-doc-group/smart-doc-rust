@@ -61,6 +61,8 @@ impl SerdeAttr {
                             "rename" => out.rename = value,
                             "rename_all" => out.rename_all = value,
                             "skip_serializing_if" => out.skip_serializing_if = value,
+                            // `default = "path"` marks the field as defaultable, like bare `default`
+                            "default" => out.default = true,
                             "with" | "serialize_with" | "deserialize_with" => out.with = value,
                             _ => {}
                         }
@@ -212,6 +214,8 @@ mod tests {
             internal: String,
             #[serde(skip_serializing_if = "Option::is_none")]
             email: Option<String>,
+            #[serde(default = "default_role")]
+            role: String,
         });
         let parsed: Vec<SerdeAttr> = fields
             .named
@@ -225,5 +229,7 @@ mod tests {
             parsed[2].skip_serializing_if.as_deref(),
             Some("Option::is_none")
         );
+        // `default = "path"` marks the field as defaultable
+        assert!(parsed[3].default);
     }
 }
