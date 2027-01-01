@@ -1,0 +1,17 @@
+# smart-doc-rust configuration example (copy to smart-doc.toml and adjust as needed)
+projectName = "my-project"
+# Relative paths are resolved against this file's directory
+sourceRoots = ["src"]
+# Options: axum | actix | custom | auto
+framework = "auto"
+serverUrl = "http://localhost:8080"
+baseUrl = "http://localhost:8080"
+outputDir = "target/smart-doc"
+# Options: markdown | html | openapi | postman
+formats = ["markdown", "html", "openapi", "postman"]
+# Path fragments to exclude
+exclude = ["tests"]
+
+[mock]
+useExampleTag = true
+maxDepth = 5

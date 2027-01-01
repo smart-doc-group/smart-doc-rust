@@ -1,0 +1,11 @@
+[package]
+name = "smart-doc-mock"
+description = "smart-doc-rust mock data generation: sample JSON from the data model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+smart-doc-core.workspace = true
+serde_json.workspace = true

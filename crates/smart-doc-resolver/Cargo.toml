@@ -1,0 +1,12 @@
+[package]
+name = "smart-doc-resolver"
+description = "smart-doc-rust type resolver: symbol table, module paths, generic substitution, syn type to doc type mapping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+smart-doc-core.workspace = true
+smart-doc-parser.workspace = true
+syn.workspace = true

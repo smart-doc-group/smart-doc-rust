@@ -1,0 +1,13 @@
+[package]
+name = "smart-doc-parser"
+description = "smart-doc-rust source parser: syn-based AST scanning, attribute macros, doc comments and serde attribute parsing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+smart-doc-core.workspace = true
+syn.workspace = true
+proc-macro2.workspace = true
+walkdir.workspace = true
