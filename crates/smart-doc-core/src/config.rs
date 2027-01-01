@@ -28,6 +28,8 @@ pub struct Config {
     pub mock: MockConfig,
     /// Path fragments to exclude (e.g. `"tests"`, `"generated"`)
     pub exclude: Vec<String>,
+    /// Global request headers applied to every endpoint (mirrors smart-doc's `requestHeaders`)
+    pub request_headers: Vec<HeaderConfig>,
 }
 
 impl Default for Config {
@@ -42,6 +44,7 @@ impl Default for Config {
             formats: vec![OutputFormat::Markdown, OutputFormat::OpenApi],
             mock: MockConfig::default(),
             exclude: Vec::new(),
+            request_headers: Vec::new(),
         }
     }
 }
@@ -184,6 +187,24 @@ impl Default for MockConfig {
     }
 }
 
+/// A global request header applied to every endpoint
+/// (same keys as smart-doc's `requestHeaders` config items)
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HeaderConfig {
+    /// Header name, e.g. `token`
+    pub name: String,
+    /// Header type, e.g. `string`
+    #[serde(rename = "type")]
+    pub ty: String,
+    /// Header description
+    pub desc: String,
+    /// Example value
+    pub value: Option<String>,
+    /// Whether the header is required
+    pub required: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +232,28 @@ mod tests {
             let parsed: OutputFormat = fmt.parse().unwrap();
             assert_eq!(parsed.to_string(), fmt);
         }
+    }
+
+    #[test]
+    fn parse_request_headers() {
+        let config = Config::from_toml(
+            r#"
+            projectName = "demo"
+
+            [[requestHeaders]]
+            name = "token"
+            type = "string"
+            desc = "Authentication token"
+            value = "kk"
+            required = false
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.request_headers.len(), 1);
+        let header = &config.request_headers[0];
+        assert_eq!(header.name, "token");
+        assert_eq!(header.ty, "string");
+        assert_eq!(header.value.as_deref(), Some("kk"));
+        assert!(!header.required);
     }
 }

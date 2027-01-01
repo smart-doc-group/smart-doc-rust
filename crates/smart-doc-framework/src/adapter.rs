@@ -130,10 +130,24 @@ pub(crate) fn fill_doc_meta(api: &mut Api, attrs: &[syn::Attribute]) {
 /// or `web::Json<T>` (actix-web) resolves to the schema of `T`
 pub(crate) fn request_body_from_fn(func: &FnDef, symbols: &SymbolTable) -> Option<Schema> {
     let body_ty = func.sig.inputs.iter().find_map(|arg| match arg {
-        syn::FnArg::Typed(pat_type) => json_type_arg(&pat_type.ty),
+        syn::FnArg::Typed(pat_type) => wrapper_type_arg(&pat_type.ty, "Json"),
         syn::FnArg::Receiver(_) => None,
     })?;
-    schema_for_type(&body_ty, symbols)
+    symbols.schema_of(&body_ty)
+}
+
+/// Extract query parameters from `Query<T>` / `web::Query<T>` handler parameters
+pub(crate) fn query_params_from_fn(func: &FnDef, symbols: &SymbolTable) -> Vec<Field> {
+    func.sig
+        .inputs
+        .iter()
+        .find_map(|arg| match arg {
+            syn::FnArg::Typed(pat_type) => wrapper_type_arg(&pat_type.ty, "Query"),
+            syn::FnArg::Receiver(_) => None,
+        })
+        .and_then(|ty| symbols.schema_of(&ty))
+        .map(|schema| schema.fields)
+        .unwrap_or_default()
 }
 
 /// Extract JSON response bodies from the handler return type:
@@ -142,10 +156,10 @@ pub(crate) fn responses_from_fn(func: &FnDef, symbols: &SymbolTable) -> Vec<ApiR
     let syn::ReturnType::Type(_, ty) = &func.sig.output else {
         return Vec::new();
     };
-    let Some(response_ty) = json_type_arg(ty) else {
+    let Some(response_ty) = wrapper_type_arg(ty, "Json") else {
         return Vec::new();
     };
-    match schema_for_type(&response_ty, symbols) {
+    match symbols.schema_of(&response_ty) {
         Some(schema) => vec![ApiResponse {
             status: 200,
             description: "OK".to_string(),
@@ -155,9 +169,9 @@ pub(crate) fn responses_from_fn(func: &FnDef, symbols: &SymbolTable) -> Vec<ApiR
     }
 }
 
-/// Find the `T` in a JSON extractor/responder type (`Json<T>` / `web::Json<T>`),
+/// Find the `T` in `Wrapper<T>` (e.g. `Json<T>` / `Query<T>` / `web::Json<T>`),
 /// looking through wrapper types such as `Result<T, E>` and `HttpResponse<T>`
-fn json_type_arg(ty: &syn::Type) -> Option<TypeRef> {
+fn wrapper_type_arg(ty: &syn::Type, wrapper: &str) -> Option<TypeRef> {
     match ty {
         syn::Type::Path(type_path) => {
             let segment = type_path.path.segments.last()?;
@@ -165,7 +179,7 @@ fn json_type_arg(ty: &syn::Type) -> Option<TypeRef> {
                 syn::PathArguments::AngleBracketed(args) => args,
                 _ => return None,
             };
-            if segment.ident == "Json" {
+            if segment.ident == wrapper {
                 return args.args.iter().find_map(|arg| match arg {
                     syn::GenericArgument::Type(inner) => Some(to_type_ref(inner)),
                     _ => None,
@@ -173,22 +187,15 @@ fn json_type_arg(ty: &syn::Type) -> Option<TypeRef> {
             }
             // Wrapper types: Result<Json<T>, E>, HttpResponse<Json<T>>, ...
             args.args.iter().find_map(|arg| match arg {
-                syn::GenericArgument::Type(inner) => json_type_arg(inner),
+                syn::GenericArgument::Type(inner) => wrapper_type_arg(inner, wrapper),
                 _ => None,
             })
         }
-        syn::Type::Reference(reference) => json_type_arg(&reference.elem),
-        syn::Type::Paren(paren) => json_type_arg(&paren.elem),
-        syn::Type::Group(group) => json_type_arg(&group.elem),
+        syn::Type::Reference(reference) => wrapper_type_arg(&reference.elem, wrapper),
+        syn::Type::Paren(paren) => wrapper_type_arg(&paren.elem, wrapper),
+        syn::Type::Group(group) => wrapper_type_arg(&group.elem, wrapper),
         _ => None,
     }
-}
-
-/// Resolve a schema for a body / response type; `Vec<T>` resolves to the item schema
-fn schema_for_type(ty: &TypeRef, symbols: &SymbolTable) -> Option<Schema> {
-    let ty = ty.strip_option();
-    let target = if ty.is_vec() { ty.inner()? } else { ty };
-    symbols.schema(&target.name)
 }
 
 #[cfg(test)]

@@ -3,11 +3,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use smart_doc_core::model::{Field, Schema};
+use smart_doc_core::model::{Field, Schema, TypeRef};
 use smart_doc_parser::ast::{EnumDef, FnDef, StructDef};
 use smart_doc_parser::comment::parse_tags;
 use smart_doc_parser::serde_attr::{SerdeAttr, rename_all};
 
+use crate::generic::GenericEnv;
 use crate::types::to_type_ref;
 
 /// Global symbol table
@@ -49,8 +50,22 @@ impl SymbolTable {
 
     /// Convert a named type (struct or enum) into a `Schema`; returns `None` if not found
     pub fn schema(&self, name: &str) -> Option<Schema> {
+        self.schema_with_args(name, &[])
+    }
+
+    /// Resolve the schema for a type reference including generic arguments:
+    /// `Vec<T>` resolves to the item schema, `ApiResult<User>` substitutes `T` with `User`
+    pub fn schema_of(&self, ty: &TypeRef) -> Option<Schema> {
+        let ty = ty.strip_option();
+        let target = if ty.is_vec() { ty.inner()? } else { ty };
+        self.schema_with_args(&target.name, &target.generics)
+    }
+
+    fn schema_with_args(&self, name: &str, args: &[TypeRef]) -> Option<Schema> {
         if let Some(def) = self.structs.get(name) {
             let container = SerdeAttr::parse(&def.attrs);
+            let mut env = GenericEnv::new();
+            env.bind_all(&def.generics, args);
             let mut fields = Vec::with_capacity(def.fields.len());
             for field in &def.fields {
                 let mut attr = SerdeAttr::parse(&field.attrs);
@@ -60,7 +75,8 @@ impl SymbolTable {
                 if attr.rename.is_none() && attr.rename_all.is_none() {
                     attr.rename_all = container.rename_all.clone();
                 }
-                let ty = to_type_ref(&field.ty);
+                // Substitute generic parameters, e.g. `T` -> `Product` in `Page<Product>`
+                let ty = env.substitute(&to_type_ref(&field.ty));
                 let tags = parse_tags(&field.attrs);
                 let required = !ty.is_option() && !attr.default;
                 fields.push(Field {
@@ -196,5 +212,42 @@ mod tests {
         let schema = table.schema("Status").unwrap();
         assert!(schema.is_enum());
         assert_eq!(schema.enum_values, vec!["in_progress", "finished"]);
+    }
+
+    #[test]
+    fn schema_of_substitutes_generic_arguments() {
+        let file: syn::File = syn::parse_str(
+            r#"
+            /// Paginated result
+            pub struct Page<T> {
+                /// Total records
+                pub total: i64,
+                /// Records on this page
+                pub list: Vec<T>,
+            }
+
+            /// Product
+            pub struct Product {
+                /// Product ID
+                pub id: i64,
+            }
+            "#,
+        )
+        .unwrap();
+        let mut table = SymbolTable::new();
+        for def in smart_doc_parser::ast::extract_structs(&file, Path::new("src/page.rs")) {
+            table.insert_struct(def);
+        }
+
+        let ty = TypeRef::generic("Page", vec![TypeRef::new("Product")]);
+        let schema = table.schema_of(&ty).unwrap();
+        assert_eq!(schema.name, "Page");
+        let list = schema.fields.iter().find(|f| f.name == "list").unwrap();
+        assert!(list.ty.is_vec());
+        assert_eq!(list.ty.inner().unwrap().name, "Product");
+
+        // Vec<T> resolves to the item schema
+        let items = TypeRef::vec(TypeRef::new("Product"));
+        assert_eq!(table.schema_of(&items).unwrap().name, "Product");
     }
 }

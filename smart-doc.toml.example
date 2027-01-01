@@ -12,6 +12,14 @@ formats = ["markdown", "html", "openapi", "postman"]
 # Path fragments to exclude
 exclude = ["tests"]
 
+# Global request headers applied to every endpoint (optional, same keys as smart-doc)
+# [[requestHeaders]]
+# name = "token"
+# type = "string"
+# desc = "Authentication token"
+# value = "kk"
+# required = false
+
 [mock]
 useExampleTag = true
 maxDepth = 5
