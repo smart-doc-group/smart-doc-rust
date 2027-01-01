@@ -48,14 +48,14 @@ pub struct SaveProductRequest {
 /// Supports filtering by status.
 /// @since 1.0.0
 #[get("/api/products")]
-pub async fn list_products() -> impl Responder {
-    HttpResponse::Ok().json(Vec::<Product>::new())
+pub async fn list_products() -> web::Json<Vec<Product>> {
+    web::Json(Vec::new())
 }
 
 /// Create a product
 #[post("/api/products")]
-pub async fn create_product(_body: web::Json<SaveProductRequest>) -> impl Responder {
-    HttpResponse::Created().json(())
+pub async fn create_product(_body: web::Json<SaveProductRequest>) -> web::Json<Product> {
+    unimplemented!()
 }
 
 /// Get product detail
@@ -63,8 +63,8 @@ pub async fn create_product(_body: web::Json<SaveProductRequest>) -> impl Respon
 /// @param id Product ID
 /// @return Product information
 #[get("/api/products/{id}")]
-pub async fn get_product(_path: web::Path<i64>) -> impl Responder {
-    HttpResponse::Ok().json(())
+pub async fn get_product(_path: web::Path<i64>) -> web::Json<Product> {
+    unimplemented!()
 }
 
 /// Fully or partially update a product
@@ -74,8 +74,8 @@ pub async fn get_product(_path: web::Path<i64>) -> impl Responder {
 pub async fn save_product(
     _path: web::Path<i64>,
     _body: web::Json<SaveProductRequest>,
-) -> impl Responder {
-    HttpResponse::Ok().json(())
+) -> web::Json<Product> {
+    unimplemented!()
 }
 
 /// Delete a product

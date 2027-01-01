@@ -12,7 +12,10 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Token};
 
-use crate::adapter::{FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables};
+use crate::adapter::{
+    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, request_body_from_fn,
+    responses_from_fn,
+};
 
 /// axum framework adapter
 pub struct AxumAdapter;
@@ -54,12 +57,15 @@ impl FrameworkAdapter for AxumAdapter {
                 };
                 if let Some(func) = func {
                     fill_doc_meta(&mut api, &func.attrs);
+                    // Handler signature: `Json<T>` parameters and return types
+                    api.request_body = request_body_from_fn(func, symbols);
+                    api.responses = responses_from_fn(func, symbols);
                 }
                 apis.push(api);
             }
         }
         // TODO: support `Router::nest("/prefix", ...)` path prefixes
-        // TODO: extract parameters and request body from handler signatures (Path / Query / Json)
+        // TODO: extract parameters from handler signatures (`Path<T>` / `Query<T>` / `HeaderMap`)
         Ok(apis)
     }
 }
@@ -191,13 +197,28 @@ mod tests {
     fn extracts_axum_routes() {
         let file = scanned(
             r#"
-            use axum::{routing::{get, post}, Router};
+            use axum::{routing::{get, post}, Json, Router};
+
+            /// User information
+            #[derive(Serialize)]
+            #[serde(rename_all = "camelCase")]
+            pub struct User {
+                /// User ID
+                pub id: i64,
+            }
+
+            /// Create user request
+            #[derive(Deserialize)]
+            pub struct CreateUserRequest {
+                /// Username
+                pub user_name: String,
+            }
 
             /// List users
-            pub async fn list_users() {}
+            pub async fn list_users() -> Json<Vec<User>> {}
 
             /// Create user
-            pub async fn create_user() {}
+            pub async fn create_user(_body: Json<CreateUserRequest>) -> Json<User> {}
 
             /// Get user detail
             ///
@@ -212,8 +233,12 @@ mod tests {
             }
             "#,
         );
+        let mut symbols = SymbolTable::new();
+        for def in smart_doc_parser::ast::extract_structs(&file.ast, &file.path) {
+            symbols.insert_struct(def);
+        }
         assert!(AxumAdapter.matches(&file));
-        let apis = AxumAdapter.extract(&file, &SymbolTable::new()).unwrap();
+        let apis = AxumAdapter.extract(&file, &symbols).unwrap();
         assert_eq!(apis.len(), 3);
 
         let list = &apis[0];
@@ -221,6 +246,18 @@ mod tests {
         assert_eq!(list.method, HttpMethod::Get);
         assert_eq!(list.name, "list_users");
         assert_eq!(list.description, "List users");
+        // Response type from the `Json<Vec<User>>` return type (item schema of the Vec)
+        assert_eq!(list.responses.len(), 1);
+        let list_body = list.responses[0].body.as_ref().unwrap();
+        assert_eq!(list_body.name, "User");
+        assert_eq!(list_body.fields[0].name, "id");
+
+        // Request body from `Json<CreateUserRequest>` and response from `Json<User>`
+        let create = apis.iter().find(|a| a.name == "create_user").unwrap();
+        let body = create.request_body.as_ref().unwrap();
+        assert_eq!(body.name, "CreateUserRequest");
+        assert_eq!(body.fields[0].name, "user_name");
+        assert_eq!(create.responses[0].body.as_ref().unwrap().name, "User");
 
         let get_user = apis.iter().find(|a| a.path == "/users/{id}").unwrap();
         assert_eq!(get_user.path_variables.len(), 1);

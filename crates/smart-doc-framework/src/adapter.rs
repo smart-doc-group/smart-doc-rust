@@ -1,11 +1,12 @@
 //! Framework adapter abstraction: recognize route declarations and extract endpoints
 
 use smart_doc_core::config::FrameworkKind;
-use smart_doc_core::model::{Api, Field, TypeRef};
+use smart_doc_core::model::{Api, ApiResponse, Field, Schema, TypeRef};
 use smart_doc_core::Result;
 use smart_doc_parser::ScannedFile;
+use smart_doc_parser::ast::FnDef;
 use smart_doc_parser::comment::parse_tags;
-use smart_doc_resolver::SymbolTable;
+use smart_doc_resolver::{SymbolTable, to_type_ref};
 
 use crate::actix::ActixAdapter;
 use crate::axum::AxumAdapter;
@@ -123,6 +124,71 @@ pub(crate) fn fill_doc_meta(api: &mut Api, attrs: &[syn::Attribute]) {
     if tags.deprecated.is_some() || attrs.iter().any(|a| a.path().is_ident("deprecated")) {
         api.deprecated = true;
     }
+}
+
+/// Extract the request body schema from handler parameters: `Json<T>` (axum)
+/// or `web::Json<T>` (actix-web) resolves to the schema of `T`
+pub(crate) fn request_body_from_fn(func: &FnDef, symbols: &SymbolTable) -> Option<Schema> {
+    let body_ty = func.sig.inputs.iter().find_map(|arg| match arg {
+        syn::FnArg::Typed(pat_type) => json_type_arg(&pat_type.ty),
+        syn::FnArg::Receiver(_) => None,
+    })?;
+    schema_for_type(&body_ty, symbols)
+}
+
+/// Extract JSON response bodies from the handler return type:
+/// `Json<T>`, `Result<Json<T>, E>`, `HttpResponse<Json<T>>` resolve to the schema of `T`
+pub(crate) fn responses_from_fn(func: &FnDef, symbols: &SymbolTable) -> Vec<ApiResponse> {
+    let syn::ReturnType::Type(_, ty) = &func.sig.output else {
+        return Vec::new();
+    };
+    let Some(response_ty) = json_type_arg(ty) else {
+        return Vec::new();
+    };
+    match schema_for_type(&response_ty, symbols) {
+        Some(schema) => vec![ApiResponse {
+            status: 200,
+            description: "OK".to_string(),
+            body: Some(schema),
+        }],
+        None => Vec::new(),
+    }
+}
+
+/// Find the `T` in a JSON extractor/responder type (`Json<T>` / `web::Json<T>`),
+/// looking through wrapper types such as `Result<T, E>` and `HttpResponse<T>`
+fn json_type_arg(ty: &syn::Type) -> Option<TypeRef> {
+    match ty {
+        syn::Type::Path(type_path) => {
+            let segment = type_path.path.segments.last()?;
+            let args = match &segment.arguments {
+                syn::PathArguments::AngleBracketed(args) => args,
+                _ => return None,
+            };
+            if segment.ident == "Json" {
+                return args.args.iter().find_map(|arg| match arg {
+                    syn::GenericArgument::Type(inner) => Some(to_type_ref(inner)),
+                    _ => None,
+                });
+            }
+            // Wrapper types: Result<Json<T>, E>, HttpResponse<Json<T>>, ...
+            args.args.iter().find_map(|arg| match arg {
+                syn::GenericArgument::Type(inner) => json_type_arg(inner),
+                _ => None,
+            })
+        }
+        syn::Type::Reference(reference) => json_type_arg(&reference.elem),
+        syn::Type::Paren(paren) => json_type_arg(&paren.elem),
+        syn::Type::Group(group) => json_type_arg(&group.elem),
+        _ => None,
+    }
+}
+
+/// Resolve a schema for a body / response type; `Vec<T>` resolves to the item schema
+fn schema_for_type(ty: &TypeRef, symbols: &SymbolTable) -> Option<Schema> {
+    let ty = ty.strip_option();
+    let target = if ty.is_vec() { ty.inner()? } else { ty };
+    symbols.schema(&target.name)
 }
 
 #[cfg(test)]
