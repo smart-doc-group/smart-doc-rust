@@ -10,7 +10,9 @@ It **statically parses source code with `syn`** — no build artifacts or nightl
 - Extracts `///` doc comments and smart-doc style tags: `@param`, `@return`, `@since`, `@deprecated`, `@example`, `@ignore`
 - Framework adapters: axum, actix-web, custom `#[smart_doc(...)]` annotations, with `auto` detection
 - Parses `#[serde(...)]` attributes: `rename`, `rename_all` (8 naming rules), `skip`, `default`, `flatten`, `skip_serializing_if`, ...
-- Understands `Option<T>` (optional fields) and generic types (`Vec<T>`, `HashMap<K, V>`, custom generics)
+- Understands `Option<T>` (optional fields) and generic types (`Vec<T>`, `HashMap<K, V>`, custom generics like `Page<T>` / `ApiResult<T>` with argument substitution)
+- Extracts JSON request bodies, JSON responses and query parameters from handler signatures (`Json<T>` / `Query<T>` / `web::Json<T>` / `web::Query<T>`)
+- Global `requestHeaders` from the config are applied to every endpoint (same keys as smart-doc)
 - Generates sample JSON (mock data) from the data model, used for Postman request bodies and `@example` tags
 
 ## Project Structure
@@ -94,6 +96,7 @@ cargo run -p smart-doc-cli -- check --config examples/axum-demo/smart-doc.toml
 | `exclude` | string[] | `[]` | Path fragments to exclude |
 | `mock.useExampleTag` | bool | `true` | Prefer `@example` values when generating mocks |
 | `mock.maxDepth` | number | `5` | Maximum depth for expanding nested structs |
+| `requestHeaders` | array | `[]` | Global request headers applied to every endpoint; items use the smart-doc keys `name`, `type`, `desc`, `value`, `required` |
 
 CLI options `--format`, `--output-dir` and `--framework` override the corresponding config fields.
 
@@ -181,9 +184,10 @@ make clean-docs      # remove example docs output
 
 ## Known Limitations / Roadmap
 
-- axum: `Router::nest` path prefixes are not supported yet; handler signature extraction (`Path` / `Query` / `Json`) for parameters and request bodies is not implemented yet
+- axum: `Router::nest` path prefixes are not supported yet; `Path<T>` and header extractors are not extracted yet (JSON bodies, JSON responses and `Query<T>` parameters are)
 - actix-web: `web::resource(...).route(...)` chained declarations are not supported yet
-- The `@ignore` tag and response type inference are not wired into route extraction yet
+- Nested generic types inside another generic (e.g. `ApiResult<Page<User>>`) are not flattened recursively yet
+- The `@ignore` tag is not wired into route extraction yet
 - HTML output uses a built-in template; custom templates in `templates/` are not implemented yet
 
 ## License

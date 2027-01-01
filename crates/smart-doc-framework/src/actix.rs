@@ -1,4 +1,7 @@
 //! actix-web adapter: recognizes `#[get("/path")]`, `#[route("/path", method = "POST")]` attribute macros
+//! and resolves `web::scope("/prefix")` prefixes from route registration files
+
+use std::collections::HashMap;
 
 use smart_doc_core::Result;
 use smart_doc_core::model::{Api, HttpMethod};
@@ -6,10 +9,11 @@ use smart_doc_parser::ScannedFile;
 use smart_doc_parser::ast::{FnDef, extract_fns};
 use smart_doc_parser::attribute::{AttrArgs, attr_name};
 use smart_doc_resolver::SymbolTable;
+use syn::visit::{self, Visit};
 
 use crate::adapter::{
-    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, request_body_from_fn,
-    responses_from_fn,
+    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, query_params_from_fn,
+    request_body_from_fn, responses_from_fn,
 };
 
 /// actix-web framework adapter
@@ -103,10 +107,121 @@ fn build_api(
         ..Default::default()
     };
     fill_doc_meta(&mut api, &func.attrs);
-    // Handler signature: `web::Json<T>` parameters and return types
+    // Handler signature: `web::Json<T>` / `web::Query<T>` parameters and `web::Json<T>` return types
     api.request_body = request_body_from_fn(func, symbols);
+    api.query_params = query_params_from_fn(func, symbols);
     api.responses = responses_from_fn(func, symbols);
     api
+}
+
+/// Prepend `web::scope("/prefix")` prefixes to endpoint paths.
+///
+/// Route registration files (e.g. `routes/mod.rs`) mount handlers like
+/// `web::scope("/api").service(handlers::products::list_products)`, while the handler
+/// itself only declares the relative path in `#[get("/products")]`.
+pub(crate) fn apply_scope_prefixes(apis: &mut [Api], files: &[ScannedFile]) {
+    let prefixes = scope_prefixes(files);
+    if prefixes.is_empty() {
+        return;
+    }
+    for api in apis {
+        if let Some(prefix) = prefixes.get(&api.name) {
+            api.path = join_scope(prefix, &api.path);
+        }
+    }
+}
+
+/// Collect `web::scope` handler registrations from all files:
+/// maps handler function name -> scope prefix
+fn scope_prefixes(files: &[ScannedFile]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for file in files {
+        if !file.content.contains("scope") {
+            continue;
+        }
+        let mut collector = ScopeCollector::default();
+        collector.visit_file(&file.ast);
+        for (prefix, names) in collector.scopes {
+            for name in names {
+                map.entry(name).or_insert_with(|| prefix.clone());
+            }
+        }
+    }
+    map
+}
+
+fn join_scope(prefix: &str, path: &str) -> String {
+    let prefix = prefix.trim_end_matches('/');
+    if prefix.is_empty() {
+        return path.to_string();
+    }
+    match path {
+        "" | "/" => prefix.to_string(),
+        _ if path.starts_with('/') => format!("{prefix}{path}"),
+        _ => format!("{prefix}/{path}"),
+    }
+}
+
+#[derive(Debug, Default)]
+struct ScopeCollector {
+    scopes: Vec<(String, Vec<String>)>,
+}
+
+impl<'ast> Visit<'ast> for ScopeCollector {
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if node.method == "service" {
+            let mut names = Vec::new();
+            if let Some(prefix) = scope_chain_prefix(node, &mut names) {
+                if !names.is_empty() {
+                    self.scopes.push((prefix, names));
+                }
+            }
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+}
+
+/// Walk a `.service(...)` chain down to its receiver; if the chain is rooted at
+/// `web::scope("/prefix")`, collect handler names and return the prefix
+fn scope_chain_prefix(node: &syn::ExprMethodCall, names: &mut Vec<String>) -> Option<String> {
+    if let Some(arg) = node.args.first() {
+        if let Some(name) = handler_ref_name(arg) {
+            names.push(name);
+        }
+    }
+    match &*node.receiver {
+        syn::Expr::MethodCall(inner) if inner.method == "service" => {
+            scope_chain_prefix(inner, names)
+        }
+        syn::Expr::Call(call) => scope_call_prefix(call),
+        _ => None,
+    }
+}
+
+/// `web::scope("/prefix")` -> Some("/prefix")
+fn scope_call_prefix(call: &syn::ExprCall) -> Option<String> {
+    let syn::Expr::Path(func) = &*call.func else {
+        return None;
+    };
+    let last = func.path.segments.last()?;
+    if last.ident != "scope" {
+        return None;
+    }
+    match call.args.first()? {
+        syn::Expr::Lit(lit) => match &lit.lit {
+            syn::Lit::Str(path) => Some(path.value()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `handlers::products::list_products` -> Some("list_products")
+fn handler_ref_name(expr: &syn::Expr) -> Option<String> {
+    match expr {
+        syn::Expr::Path(path) => path.path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -191,5 +306,111 @@ mod tests {
         assert_eq!(api.responses.len(), 1);
         assert_eq!(api.responses[0].body.as_ref().unwrap().name, "Product");
         assert_eq!(api.path_variables[0].description, "Product ID");
+    }
+
+    #[test]
+    fn extracts_query_params_and_generic_response() {
+        let src = r#"
+            #[derive(Deserialize)]
+            pub struct ProductQuery {
+                /// Keyword matched against product names
+                pub keyword: Option<String>,
+                /// Page number, starting from 1
+                pub page: Option<i32>,
+            }
+
+            #[derive(Serialize)]
+            pub struct Page<T> {
+                /// Total number of records
+                pub total: i64,
+                /// Records on this page
+                pub list: Vec<T>,
+            }
+
+            #[derive(Serialize)]
+            pub struct Product {
+                /// Product ID
+                pub id: i64,
+            }
+
+            /// Search products
+            #[get("/products/search")]
+            pub async fn search_products(
+                _query: web::Query<ProductQuery>,
+            ) -> web::Json<Page<Product>> {}
+        "#;
+        let file = ScannedFile {
+            path: PathBuf::from("src/products.rs"),
+            content: src.to_string(),
+            ast: syn::parse_str(src).unwrap(),
+        };
+        let mut symbols = SymbolTable::new();
+        for def in smart_doc_parser::ast::extract_structs(&file.ast, &file.path) {
+            symbols.insert_struct(def);
+        }
+        let apis = ActixAdapter.extract(&file, &symbols).unwrap();
+        assert_eq!(apis.len(), 1);
+        let api = &apis[0];
+
+        // `web::Query<T>` parameters become query params
+        assert_eq!(api.query_params.len(), 2);
+        assert_eq!(api.query_params[0].name, "keyword");
+        assert!(!api.query_params[0].required);
+        assert_eq!(api.query_params[0].description, "Keyword matched against product names");
+        assert_eq!(api.query_params[1].name, "page");
+
+        // Generic response `Page<Product>`: `T` is substituted with `Product`
+        assert_eq!(api.responses.len(), 1);
+        let body = api.responses[0].body.as_ref().unwrap();
+        assert_eq!(body.name, "Page");
+        let list = body.fields.iter().find(|f| f.name == "list").unwrap();
+        assert!(list.ty.is_vec());
+        assert_eq!(list.ty.inner().unwrap().name, "Product");
+    }
+
+    #[test]
+    fn applies_web_scope_prefixes() {
+        use smart_doc_core::config::FrameworkKind;
+
+        let handlers_src = r#"
+            /// List products
+            #[get("/products")]
+            pub async fn list_products() {}
+
+            /// Get product detail
+            ///
+            /// @param id Product ID
+            #[get("/products/{id}")]
+            pub async fn get_product() {}
+        "#;
+        let routes_src = r#"
+            use actix_web::web;
+            use crate::handlers;
+
+            pub fn configure(cfg: &mut web::ServiceConfig) {
+                cfg.service(handlers::other::health).service(
+                    web::scope("/api")
+                        .service(handlers::products::list_products)
+                        .service(handlers::products::get_product),
+                );
+            }
+        "#;
+        let files = vec![
+            ScannedFile {
+                path: PathBuf::from("src/handlers/products.rs"),
+                content: handlers_src.to_string(),
+                ast: syn::parse_str(handlers_src).unwrap(),
+            },
+            ScannedFile {
+                path: PathBuf::from("src/routes/mod.rs"),
+                content: routes_src.to_string(),
+                ast: syn::parse_str(routes_src).unwrap(),
+            },
+        ];
+        let apis = crate::collect_apis(&files, &SymbolTable::new(), FrameworkKind::Actix).unwrap();
+        assert_eq!(apis.len(), 2);
+        assert_eq!(apis[0].path, "/api/products");
+        assert_eq!(apis[1].path, "/api/products/{id}");
+        assert_eq!(apis[1].path_variables[0].name, "id");
     }
 }

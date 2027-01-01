@@ -26,5 +26,9 @@ pub fn collect_apis(
             apis.extend(adapter.extract(file, symbols)?);
         }
     }
+    // actix-web: apply `web::scope("/prefix")` prefixes from route registration files
+    if matches!(kind, FrameworkKind::Actix | FrameworkKind::Auto) {
+        actix::apply_scope_prefixes(&mut apis, files);
+    }
     Ok(apis)
 }

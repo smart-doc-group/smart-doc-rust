@@ -13,8 +13,8 @@ use syn::visit::{self, Visit};
 use syn::{Expr, Token};
 
 use crate::adapter::{
-    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, request_body_from_fn,
-    responses_from_fn,
+    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, query_params_from_fn,
+    request_body_from_fn, responses_from_fn,
 };
 
 /// axum framework adapter
@@ -57,15 +57,16 @@ impl FrameworkAdapter for AxumAdapter {
                 };
                 if let Some(func) = func {
                     fill_doc_meta(&mut api, &func.attrs);
-                    // Handler signature: `Json<T>` parameters and return types
+                    // Handler signature: `Json<T>` / `Query<T>` parameters and `Json<T>` return types
                     api.request_body = request_body_from_fn(func, symbols);
+                    api.query_params = query_params_from_fn(func, symbols);
                     api.responses = responses_from_fn(func, symbols);
                 }
                 apis.push(api);
             }
         }
         // TODO: support `Router::nest("/prefix", ...)` path prefixes
-        // TODO: extract parameters from handler signatures (`Path<T>` / `Query<T>` / `HeaderMap`)
+        // TODO: extract `Path<T>` / header extractor parameters from handler signatures
         Ok(apis)
     }
 }

@@ -15,8 +15,8 @@ use smart_doc_parser::attribute::{AttrArgs, attr_name};
 use smart_doc_resolver::SymbolTable;
 
 use crate::adapter::{
-    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, request_body_from_fn,
-    responses_from_fn,
+    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, query_params_from_fn,
+    request_body_from_fn, responses_from_fn,
 };
 
 /// Custom annotation adapter
@@ -68,8 +68,9 @@ impl FrameworkAdapter for CustomAdapter {
                     ..Default::default()
                 };
                 fill_doc_meta(&mut api, &func.attrs);
-                // Handler signature: `Json<T>` parameters and return types
+                // Handler signature: `Json<T>` / `Query<T>` parameters and `Json<T>` return types
                 api.request_body = request_body_from_fn(&func, symbols);
+                api.query_params = query_params_from_fn(&func, symbols);
                 api.responses = responses_from_fn(&func, symbols);
                 apis.push(api);
             }
