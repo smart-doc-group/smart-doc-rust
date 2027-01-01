@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -6,47 +7,231 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
-/// Project configuration, loaded from `smart-doc.toml`
+/// Project metadata
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Config {
+#[serde(default, rename_all = "snake_case")]
+pub struct ProjectConfig {
     /// Project name, used in document titles and output file names
-    pub project_name: String,
-    /// Source root directories; relative paths are resolved against the directory of the config file
-    pub source_roots: Vec<PathBuf>,
-    /// Web framework kind
-    pub framework: FrameworkKind,
-    /// Base URL used when building request URLs in Postman/docs; falls back to `server_url` when empty
-    pub base_url: String,
-    /// Server address, e.g. `http://localhost:8080`
-    pub server_url: String,
-    /// Output directory
-    pub output_dir: PathBuf,
-    /// Output formats to generate
-    pub formats: Vec<OutputFormat>,
-    /// Mock / example data settings
-    pub mock: MockConfig,
-    /// Path fragments to exclude (e.g. `"tests"`, `"generated"`)
-    pub exclude: Vec<String>,
-    /// Global request headers applied to every endpoint (mirrors smart-doc's `requestHeaders`)
-    pub request_headers: Vec<HeaderConfig>,
+    pub name: String,
+    /// Project version, used in OpenAPI `info.version`
+    pub version: String,
+    /// Project description, used in OpenAPI `info.description`
+    pub description: String,
 }
 
-impl Default for Config {
+impl Default for ProjectConfig {
     fn default() -> Self {
         Self {
-            project_name: "smart-doc".to_string(),
-            source_roots: vec![PathBuf::from("src")],
-            framework: FrameworkKind::Auto,
-            base_url: String::new(),
-            server_url: "http://localhost:8080".to_string(),
-            output_dir: PathBuf::from("target/smart-doc"),
-            formats: vec![OutputFormat::Markdown, OutputFormat::OpenApi],
-            mock: MockConfig::default(),
-            exclude: Vec::new(),
-            request_headers: Vec::new(),
+            name: "smart-doc".to_string(),
+            version: "1.0.0".to_string(),
+            description: String::new(),
         }
     }
+}
+
+/// Server settings
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct ServerConfig {
+    /// Server address used in OpenAPI servers and request examples
+    pub url: String,
+    /// Base path prepended to every endpoint path, e.g. `/api`
+    pub base_path: String,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            url: "http://localhost:8080".to_string(),
+            base_path: String::new(),
+        }
+    }
+}
+
+/// Source scanning settings
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct ScanConfig {
+    /// Source roots to scan; relative paths resolve against the config file's directory
+    pub include: Vec<PathBuf>,
+    /// Path fragments to exclude (e.g. `"src/tests"`)
+    pub exclude: Vec<String>,
+}
+
+impl Default for ScanConfig {
+    fn default() -> Self {
+        Self {
+            include: vec![PathBuf::from("src")],
+            exclude: Vec::new(),
+        }
+    }
+}
+
+/// Where an extractor wrapper sends its data
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExtractorKind {
+    /// JSON / plain request body
+    #[default]
+    Body,
+    /// Query parameters
+    Query,
+    /// Path parameters
+    Path,
+    /// Url-encoded form body
+    Form,
+    /// Request headers
+    Header,
+}
+
+/// Controller macro settings
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct ControllerConfig {
+    /// Macros marking a controller (module or impl block); the first string
+    /// argument is a path prefix for every route inside
+    pub macros: Vec<String>,
+}
+
+/// Response wrapper settings
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct ResponseConfig {
+    /// Wrapper types unwrapped to find the response body, e.g. `Json`
+    pub transparent_wrappers: Vec<String>,
+    /// Result-like types unwrapped to their first type argument, e.g. `Result`
+    pub result_types: Vec<String>,
+}
+
+/// Handler parameter types to ignore
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct IgnoreConfig {
+    /// Parameter type names that are ignored (e.g. `State`, `HttpRequest`)
+    pub types: Vec<String>,
+}
+
+/// Framework settings; `name = "custom"` drives the configuration-driven adapter
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct FrameworkConfig {
+    /// Framework kind: `auto` / `axum` / `actix` / `custom`
+    pub name: FrameworkKind,
+    /// Route macro name -> HTTP method, e.g. `get = "GET"`
+    pub routes: BTreeMap<String, String>,
+    /// Controller macro settings
+    pub controller: ControllerConfig,
+    /// Extractor type name -> data location, e.g. `Json = "body"`
+    pub extractors: BTreeMap<String, ExtractorKind>,
+    /// Response wrapper settings
+    pub response: ResponseConfig,
+    /// Handler parameter types to ignore
+    pub ignore: IgnoreConfig,
+}
+
+impl Default for FrameworkConfig {
+    fn default() -> Self {
+        Self {
+            name: FrameworkKind::Auto,
+            routes: BTreeMap::new(),
+            controller: ControllerConfig::default(),
+            extractors: BTreeMap::new(),
+            response: ResponseConfig::default(),
+            ignore: IgnoreConfig::default(),
+        }
+    }
+}
+
+/// Output settings
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct OutputConfig {
+    /// Output directory
+    pub directory: PathBuf,
+    /// Output formats to generate
+    pub formats: Vec<OutputFormat>,
+    /// `true`: a single Markdown file for all endpoints (AllInOne);
+    /// `false`: one `<group>Api.md` file per handler group, like smart-doc's non-allInOne mode
+    #[serde(alias = "allInOne")]
+    pub all_in_one: bool,
+}
+
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            directory: PathBuf::from("target/smart-doc"),
+            formats: vec![OutputFormat::Markdown, OutputFormat::OpenApi],
+            all_in_one: true,
+        }
+    }
+}
+
+/// Mock / example data settings
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct MockConfig {
+    /// Whether mock-based request / response examples are rendered
+    pub enabled: bool,
+    /// Mock locale (reserved for localized mock values)
+    pub locale: String,
+    /// Whether to prefer `@example` values from doc comments when generating sample JSON
+    #[serde(alias = "useExampleTag")]
+    pub use_example_tag: bool,
+    /// Maximum recursion depth when expanding nested structs
+    #[serde(alias = "maxDepth")]
+    pub max_depth: usize,
+}
+
+impl Default for MockConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            locale: "en".to_string(),
+            use_example_tag: true,
+            max_depth: 5,
+        }
+    }
+}
+
+/// A global request header applied to every endpoint
+/// (same keys as smart-doc's `requestHeaders` config items)
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HeaderConfig {
+    /// Header name, e.g. `token`
+    pub name: String,
+    /// Header type, e.g. `string`
+    #[serde(rename = "type")]
+    pub ty: String,
+    /// Header description
+    pub desc: String,
+    /// Example value
+    pub value: Option<String>,
+    /// Whether the header is required
+    pub required: bool,
+}
+
+/// Project configuration, loaded from `smart-doc.toml`
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct Config {
+    /// Project metadata
+    pub project: ProjectConfig,
+    /// Server settings
+    pub server: ServerConfig,
+    /// Source scanning settings
+    pub scan: ScanConfig,
+    /// Framework settings (route macros, extractors, response wrappers, ...)
+    pub framework: FrameworkConfig,
+    /// Doc type mapping: Rust type name -> `"base:format"`, e.g. `Uuid = "string:uuid"`
+    pub types: BTreeMap<String, String>,
+    /// Output settings
+    pub output: OutputConfig,
+    /// Mock / example data settings
+    pub mock: MockConfig,
+    /// Global request headers applied to every endpoint
+    #[serde(alias = "requestHeaders")]
+    pub request_headers: Vec<HeaderConfig>,
 }
 
 impl Config {
@@ -67,7 +252,7 @@ impl Config {
         })?;
         if let Some(base) = path.parent() {
             if !base.as_os_str().is_empty() {
-                for root in &mut config.source_roots {
+                for root in &mut config.scan.include {
                     if root.is_relative() {
                         *root = base.join(&*root);
                     }
@@ -80,6 +265,14 @@ impl Config {
     /// Parse configuration from a TOML string
     pub fn from_toml(text: &str) -> Result<Self> {
         toml::from_str(text).map_err(|e| Error::Config(format!("failed to parse config: {e}")))
+    }
+
+    /// Split a configured type mapping like `"string:uuid"` into `(type, format)`
+    pub fn type_spec(&self, rust_type: &str) -> Option<(&str, Option<&str>)> {
+        let spec = self.types.get(rust_type)?;
+        let mut parts = spec.splitn(2, ':');
+        let base = parts.next().unwrap_or("string");
+        Some((base, parts.next()))
     }
 }
 
@@ -95,7 +288,7 @@ pub enum FrameworkKind {
     /// actix-web
     #[serde(alias = "actix-web")]
     Actix,
-    /// Custom annotation `#[smart_doc(...)]`
+    /// Configuration-driven custom framework (`[framework]` section)
     Custom,
 }
 
@@ -168,85 +361,126 @@ impl fmt::Display for OutputFormat {
     }
 }
 
-/// Mock / example data settings
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct MockConfig {
-    /// Whether to prefer `@example` values from doc comments when generating sample JSON
-    pub use_example_tag: bool,
-    /// Maximum recursion depth when expanding nested structs
-    pub max_depth: usize,
-}
-
-impl Default for MockConfig {
-    fn default() -> Self {
-        Self {
-            use_example_tag: true,
-            max_depth: 5,
-        }
-    }
-}
-
-/// A global request header applied to every endpoint
-/// (same keys as smart-doc's `requestHeaders` config items)
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct HeaderConfig {
-    /// Header name, e.g. `token`
-    pub name: String,
-    /// Header type, e.g. `string`
-    #[serde(rename = "type")]
-    pub ty: String,
-    /// Header description
-    pub desc: String,
-    /// Example value
-    pub value: Option<String>,
-    /// Whether the header is required
-    pub required: bool,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn parse_minimal_config() {
+    fn parse_full_config() {
         let config = Config::from_toml(
             r#"
-            projectName = "demo"
-            sourceRoots = ["src", "common/src"]
-            framework = "axum"
-            formats = ["markdown", "html", "openapi", "postman"]
-            "#,
+[project]
+name = "user-management"
+version = "1.0.0"
+description = "User management API documentation"
+
+[server]
+url = "http://localhost:8080"
+base_path = "/api"
+
+[scan]
+include = ["src"]
+exclude = ["src/tests", "src/mock"]
+
+[framework]
+name = "custom"
+
+[framework.routes]
+get = "GET"
+post = "POST"
+put = "PUT"
+delete = "DELETE"
+patch = "PATCH"
+
+[framework.controller]
+macros = ["controller", "rest_controller"]
+
+[framework.extractors]
+Json = "body"
+Query = "query"
+Path = "path"
+Form = "form"
+Header = "header"
+
+[framework.response]
+transparent_wrappers = ["Json"]
+result_types = ["Result", "AppResult"]
+
+[framework.ignore]
+types = ["State", "Extension", "HttpRequest", "DatabaseConnection"]
+
+[types]
+Uuid = "string:uuid"
+DateTime = "string:date-time"
+Decimal = "string:decimal"
+
+[output]
+directory = "target/smart-doc"
+formats = ["html", "markdown", "openapi"]
+
+[mock]
+enabled = true
+locale = "zh_CN"
+"#,
         )
         .unwrap();
-        assert_eq!(config.project_name, "demo");
-        assert_eq!(config.framework, FrameworkKind::Axum);
-        assert_eq!(config.formats.len(), 4);
-        assert_eq!(config.server_url, "http://localhost:8080");
+        assert_eq!(config.project.name, "user-management");
+        assert_eq!(config.project.version, "1.0.0");
+        assert_eq!(config.project.description, "User management API documentation");
+        assert_eq!(config.server.url, "http://localhost:8080");
+        assert_eq!(config.server.base_path, "/api");
+        assert_eq!(config.scan.include, vec![PathBuf::from("src")]);
+        assert_eq!(config.scan.exclude, vec!["src/tests", "src/mock"]);
+        assert_eq!(config.framework.name, FrameworkKind::Custom);
+        assert_eq!(config.framework.routes.get("post").map(String::as_str), Some("POST"));
+        assert_eq!(config.framework.controller.macros, vec!["controller", "rest_controller"]);
+        assert_eq!(config.framework.extractors.get("Json"), Some(&ExtractorKind::Body));
+        assert_eq!(config.framework.extractors.get("Header"), Some(&ExtractorKind::Header));
+        assert_eq!(config.framework.response.transparent_wrappers, vec!["Json"]);
+        assert_eq!(config.framework.response.result_types, vec!["Result", "AppResult"]);
+        assert_eq!(config.framework.ignore.types.len(), 4);
+        assert_eq!(config.type_spec("Uuid"), Some(("string", Some("uuid"))));
+        assert_eq!(config.type_spec("DateTime"), Some(("string", Some("date-time"))));
+        assert_eq!(config.output.directory, PathBuf::from("target/smart-doc"));
+        assert_eq!(
+            config.output.formats,
+            vec![OutputFormat::Html, OutputFormat::Markdown, OutputFormat::OpenApi]
+        );
+        assert!(config.output.all_in_one);
+        assert!(config.mock.enabled);
+        assert_eq!(config.mock.locale, "zh_CN");
     }
 
     #[test]
-    fn format_roundtrip() {
-        for fmt in ["markdown", "html", "openapi", "postman"] {
-            let parsed: OutputFormat = fmt.parse().unwrap();
-            assert_eq!(parsed.to_string(), fmt);
-        }
+    fn parse_minimal_config_uses_defaults() {
+        let config = Config::from_toml("").unwrap();
+        assert_eq!(config.project.name, "smart-doc");
+        assert_eq!(config.project.version, "1.0.0");
+        assert_eq!(config.server.url, "http://localhost:8080");
+        assert_eq!(config.scan.include, vec![PathBuf::from("src")]);
+        assert_eq!(config.framework.name, FrameworkKind::Auto);
+        assert_eq!(
+            config.output.formats,
+            vec![OutputFormat::Markdown, OutputFormat::OpenApi]
+        );
+        assert!(config.output.all_in_one);
+        assert!(config.mock.enabled);
     }
 
     #[test]
     fn parse_request_headers() {
         let config = Config::from_toml(
             r#"
-            projectName = "demo"
+[project]
+name = "demo"
 
-            [[requestHeaders]]
-            name = "token"
-            type = "string"
-            desc = "Authentication token"
-            value = "kk"
-            required = false
-            "#,
+[[requestHeaders]]
+name = "token"
+type = "string"
+desc = "Authentication token"
+value = "kk"
+required = false
+"#,
         )
         .unwrap();
         assert_eq!(config.request_headers.len(), 1);
@@ -255,5 +489,35 @@ mod tests {
         assert_eq!(header.ty, "string");
         assert_eq!(header.value.as_deref(), Some("kk"));
         assert!(!header.required);
+    }
+
+    #[test]
+    fn parse_output_and_mock_flags() {
+        let config = Config::from_toml(
+            r#"
+[output]
+all_in_one = false
+formats = ["markdown"]
+
+[mock]
+enabled = false
+use_example_tag = false
+max_depth = 3
+"#,
+        )
+        .unwrap();
+        assert!(!config.output.all_in_one);
+        assert_eq!(config.output.formats, vec![OutputFormat::Markdown]);
+        assert!(!config.mock.enabled);
+        assert!(!config.mock.use_example_tag);
+        assert_eq!(config.mock.max_depth, 3);
+    }
+
+    #[test]
+    fn format_roundtrip() {
+        for fmt in ["markdown", "html", "openapi", "postman"] {
+            let parsed: OutputFormat = fmt.parse().unwrap();
+            assert_eq!(parsed.to_string(), fmt);
+        }
     }
 }

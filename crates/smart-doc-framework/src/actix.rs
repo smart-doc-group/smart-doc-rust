@@ -12,8 +12,8 @@ use smart_doc_resolver::SymbolTable;
 use syn::visit::{self, Visit};
 
 use crate::adapter::{
-    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, query_params_from_fn,
-    request_body_from_fn, responses_from_fn,
+    FrameworkAdapter, apply_path_param_meta, apply_signature, fill_doc_meta, group_of,
+    parse_path_variables,
 };
 
 /// actix-web framework adapter
@@ -106,11 +106,11 @@ fn build_api(
         description: func.doc.clone(),
         ..Default::default()
     };
+    // Handler signature: `web::Path<T>` struct types, `web::Json<T>` / `web::Form<T>`
+    // bodies, `web::Query<T>` parameters and `web::Json<T>` return types
+    apply_path_param_meta(&mut api, func, symbols);
     fill_doc_meta(&mut api, &func.attrs);
-    // Handler signature: `web::Json<T>` / `web::Query<T>` parameters and `web::Json<T>` return types
-    api.request_body = request_body_from_fn(func, symbols);
-    api.query_params = query_params_from_fn(func, symbols);
-    api.responses = responses_from_fn(func, symbols);
+    apply_signature(&mut api, func, symbols);
     api
 }
 
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn applies_web_scope_prefixes() {
-        use smart_doc_core::config::FrameworkKind;
+        use smart_doc_core::config::{FrameworkConfig, FrameworkKind};
 
         let handlers_src = r#"
             /// List products
@@ -407,10 +407,51 @@ mod tests {
                 ast: syn::parse_str(routes_src).unwrap(),
             },
         ];
-        let apis = crate::collect_apis(&files, &SymbolTable::new(), FrameworkKind::Actix).unwrap();
+        let framework = FrameworkConfig {
+            name: FrameworkKind::Actix,
+            ..Default::default()
+        };
+        let apis = crate::collect_apis(&files, &SymbolTable::new(), &framework).unwrap();
         assert_eq!(apis.len(), 2);
         assert_eq!(apis[0].path, "/api/products");
         assert_eq!(apis[1].path, "/api/products/{id}");
         assert_eq!(apis[1].path_variables[0].name, "id");
+    }
+
+    #[test]
+    fn enriches_path_variables_from_path_struct() {
+        let src = r#"
+            #[derive(Deserialize)]
+            pub struct FileVersionPath {
+                /// File ID
+                pub file_id: i64,
+                /// File version, e.g. `v2`
+                pub version: String,
+            }
+
+            /// Download a file version
+            #[get("/files/{file_id}/versions/{version}")]
+            pub async fn download(_path: web::Path<FileVersionPath>) {}
+        "#;
+        let file = ScannedFile {
+            path: PathBuf::from("src/files.rs"),
+            content: src.to_string(),
+            ast: syn::parse_str(src).unwrap(),
+        };
+        let mut symbols = SymbolTable::new();
+        for def in smart_doc_parser::ast::extract_structs(&file.ast, &file.path) {
+            symbols.insert_struct(def);
+        }
+        let apis = ActixAdapter.extract(&file, &symbols).unwrap();
+        assert_eq!(apis.len(), 1);
+        let vars = &apis[0].path_variables;
+        assert_eq!(vars.len(), 2);
+        // Types and descriptions come from the Path struct fields
+        assert_eq!(vars[0].name, "file_id");
+        assert_eq!(vars[0].ty.name, "i64");
+        assert_eq!(vars[0].description, "File ID");
+        assert_eq!(vars[1].name, "version");
+        assert_eq!(vars[1].ty.name, "String");
+        assert_eq!(vars[1].description, "File version, e.g. `v2`");
     }
 }

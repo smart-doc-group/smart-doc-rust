@@ -8,7 +8,7 @@ pub mod custom;
 pub use adapter::{FrameworkAdapter, adapter_for};
 
 use smart_doc_core::Result;
-use smart_doc_core::config::FrameworkKind;
+use smart_doc_core::config::{FrameworkConfig, FrameworkKind};
 use smart_doc_core::model::Api;
 use smart_doc_parser::ScannedFile;
 use smart_doc_resolver::SymbolTable;
@@ -17,9 +17,9 @@ use smart_doc_resolver::SymbolTable;
 pub fn collect_apis(
     files: &[ScannedFile],
     symbols: &SymbolTable,
-    kind: FrameworkKind,
+    framework: &FrameworkConfig,
 ) -> Result<Vec<Api>> {
-    let adapter = adapter_for(kind);
+    let adapter = adapter_for(framework);
     let mut apis = Vec::new();
     for file in files {
         if adapter.matches(file) {
@@ -27,7 +27,7 @@ pub fn collect_apis(
         }
     }
     // actix-web: apply `web::scope("/prefix")` prefixes from route registration files
-    if matches!(kind, FrameworkKind::Actix | FrameworkKind::Auto) {
+    if matches!(framework.name, FrameworkKind::Actix | FrameworkKind::Auto) {
         actix::apply_scope_prefixes(&mut apis, files);
     }
     Ok(apis)

@@ -25,16 +25,27 @@ pub fn doc_text(attrs: &[Attribute]) -> String {
     doc_lines(attrs).join("\n").trim().to_string()
 }
 
+/// A request header declared on an endpoint with the `@header` doc tag
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HeaderTag {
+    pub name: String,
+    pub required: bool,
+    pub description: String,
+}
+
 /// smart-doc style tags in doc comments
 ///
-/// Supported: `@param name description`, `@return description`, `@since version`,
-/// `@deprecated note`, `@example value`, `@ignore` (skip this field/endpoint).
+/// Supported: `@param name description`, `@header name [required] description`,
+/// `@return description`, `@since version`, `@deprecated note`, `@example value`,
+/// `@ignore` (skip this field/endpoint).
 #[derive(Debug, Clone, Default)]
 pub struct DocTags {
     /// Plain description before the first tag
     pub description: String,
     /// `@param name description`
     pub params: Vec<(String, String)>,
+    /// `@header name [required] description`: per-endpoint request headers
+    pub headers: Vec<HeaderTag>,
     pub return_desc: Option<String>,
     pub since: Option<String>,
     pub deprecated: Option<String>,
@@ -68,6 +79,24 @@ pub fn parse_tag_lines(lines: &[String]) -> DocTags {
                         None => (value, ""),
                     };
                     tags.params.push((pname.to_string(), pdesc.to_string()));
+                }
+                "header" => {
+                    let (hname, rest) = match value.split_once(char::is_whitespace) {
+                        Some((n, r)) => (n, r.trim()),
+                        None => (value, ""),
+                    };
+                    let (required, description) = if rest == "required" {
+                        (true, String::new())
+                    } else if let Some(desc) = rest.strip_prefix("required ") {
+                        (true, desc.trim().to_string())
+                    } else {
+                        (false, rest.to_string())
+                    };
+                    tags.headers.push(HeaderTag {
+                        name: hname.to_string(),
+                        required,
+                        description,
+                    });
                 }
                 "return" | "returnValue" => {
                     tags.return_desc = Some(value.to_string());
@@ -145,5 +174,39 @@ mod tests {
         assert_eq!(tags.example.as_deref(), Some("{\"id\": 1}"));
         assert_eq!(tags.deprecated.as_deref(), Some("Use UserV2 instead"));
         assert_eq!(tags.description, "User");
+    }
+
+    #[test]
+    fn extracts_header_tags() {
+        let item: syn::ItemFn = syn::parse_quote! {
+            /// Export flags
+            ///
+            /// @header X-Trace-Id Trace ID used to correlate requests
+            /// @header X-Api-Key required API key issued by the console
+            /// @header X-Debug required
+            fn export_flags() {}
+        };
+        let tags = parse_tags(&item.attrs);
+        assert_eq!(tags.description, "Export flags");
+        assert_eq!(
+            tags.headers,
+            vec![
+                HeaderTag {
+                    name: "X-Trace-Id".to_string(),
+                    required: false,
+                    description: "Trace ID used to correlate requests".to_string(),
+                },
+                HeaderTag {
+                    name: "X-Api-Key".to_string(),
+                    required: true,
+                    description: "API key issued by the console".to_string(),
+                },
+                HeaderTag {
+                    name: "X-Debug".to_string(),
+                    required: true,
+                    description: String::new(),
+                },
+            ]
+        );
     }
 }

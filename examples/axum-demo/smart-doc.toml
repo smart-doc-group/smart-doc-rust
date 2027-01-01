@@ -1,9 +1,19 @@
 # smart-doc-rust configuration example (axum)
-projectName = "axum-demo"
-sourceRoots = ["src"]
-framework = "axum"
-serverUrl = "http://localhost:3000"
-baseUrl = "http://localhost:3000"
-outputDir = "target/smart-doc"
+
+[project]
+name = "axum-demo"
+version = "1.0.0"
+description = "Axum demo API"
+
+[server]
+url = "http://localhost:3000"
+
+[scan]
+include = ["src"]
+
+[framework]
+name = "axum"
+
+[output]
+directory = "target/smart-doc"
 formats = ["markdown", "html", "openapi", "postman"]
-exclude = []

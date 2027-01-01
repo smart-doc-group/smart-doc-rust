@@ -7,12 +7,36 @@ It **statically parses source code with `syn`** — no build artifacts or nightl
 ## Features
 
 - Static source parsing (based on `syn`), independent of build artifacts and nightly
-- Extracts `///` doc comments and smart-doc style tags: `@param`, `@return`, `@since`, `@deprecated`, `@example`, `@ignore`
+- Extracts `///` doc comments and smart-doc style tags: `@param`, `@header`, `@return`, `@since`, `@deprecated`, `@example`, `@ignore`
 - Framework adapters: axum, actix-web, custom `#[smart_doc(...)]` annotations, with `auto` detection
 - Parses `#[serde(...)]` attributes: `rename`, `rename_all` (8 naming rules), `skip`, `default`, `flatten`, `skip_serializing_if`, ...
 - Understands `Option<T>` (optional fields) and generic types (`Vec<T>`, `HashMap<K, V>`, custom generics like `Page<T>` / `ApiResult<T>` with argument substitution)
 - Extracts JSON request bodies, JSON responses and query parameters from handler signatures (`Json<T>` / `Query<T>` / `web::Json<T>` / `web::Query<T>`)
-- Global `requestHeaders` from the config are applied to every endpoint (same keys as smart-doc)
+- Global `requestHeaders` from the config are applied to every endpoint (same keys as smart-doc); per-route headers use the `@header` doc tag
+
+## Feature Status
+
+| Feature | Status |
+| --- | --- |
+| actix route macros (`#[get]`, `#[post]`, `#[put]`, `#[patch]`, `#[delete]`, `#[head]`) | Implemented |
+| `#[route(...)]` multi-method routes | Implemented |
+| `web::scope("/prefix")` prefix resolution | Implemented |
+| Custom framework driven by `[framework]` config (route / controller macros, extractor mapping, response wrappers, ignore types) | Implemented |
+| Configured doc type mapping (`[types]`, e.g. `Uuid = "string:uuid"`) | Implemented |
+| `[server].base_path` path prefix | Implemented |
+| Rust doc comments and tags (`@param`, `@header`, `@return`, `@since`, `@deprecated`, `@example`, `@ignore`) | Implemented |
+| `web::Path<T>` (template variables and struct-typed fields) | Implemented |
+| `web::Query<T>` | Implemented |
+| `web::Json<T>` request body and response | Implemented |
+| `web::Form<T>` url-encoded form body | Implemented |
+| Cross-file struct lookup | Implemented (name-based global symbol table) |
+| Generic responses (including nested generics like `ApiResult<Page<T>>`) | Implemented |
+| Serde field attributes (`rename`, `rename_all`, `skip`, `default`, `flatten`, ...) | Implemented |
+| Markdown output (AllInOne and per-group `<group>Api.md`) | Implemented |
+| HTML online docs (`serve`) | Implemented |
+| OpenAPI 3.0 | Implemented |
+| Postman collection | Implemented |
+| Mock request / response examples | Implemented |
 - Generates sample JSON (mock data) from the data model, used for Postman request bodies and `@example` tags
 
 ## Project Structure
@@ -84,19 +108,79 @@ cargo run -p smart-doc-cli -- check --config examples/axum-demo/smart-doc.toml
 
 ## Configuration (smart-doc.toml)
 
-| Field | Type | Default | Description |
+```toml
+[project]
+name = "my-project"
+version = "1.0.0"
+description = "My project API documentation"
+
+[server]
+url = "http://localhost:8080"
+base_path = ""            # optional prefix prepended to every endpoint path (e.g. "/api")
+
+[scan]
+include = ["src"]         # relative paths resolve against this file's directory
+exclude = ["src/tests", "src/mock"]
+
+[framework]
+name = "custom"           # auto | axum | actix | custom
+
+[framework.routes]        # route macro name -> HTTP method (custom adapter)
+get = "GET"
+post = "POST"
+
+[framework.controller]    # macros marking a controller; first string arg is a path prefix
+macros = ["controller", "rest_controller"]
+
+[framework.extractors]    # extractor type name -> body | query | path | form | header
+Json = "body"
+Query = "query"
+Path = "path"
+Form = "form"
+Header = "header"
+
+[framework.response]
+transparent_wrappers = ["Json"]        # unwrapped to find the response body
+result_types = ["Result", "AppResult"] # unwrapped to their first type argument
+
+[framework.ignore]
+types = ["State", "Extension", "HttpRequest", "DatabaseConnection"]
+
+[types]                   # doc type mapping: Rust type name -> "base" or "base:format"
+Uuid = "string:uuid"
+DateTime = "string:date-time"
+Decimal = "string:decimal"
+
+[output]
+directory = "target/smart-doc"
+formats = ["markdown", "html", "openapi", "postman"]
+all_in_one = true         # false: one `<group>Api.md` per handler group
+
+[mock]
+enabled = true            # false: omit mock-based request / response examples
+locale = "en"
+
+# Global request headers applied to every endpoint (same keys as smart-doc)
+# [[requestHeaders]]
+# name = "token"
+# type = "string"
+# desc = "Authentication token"
+# value = "kk"
+# required = false
+```
+
+| Section | Key | Default | Description |
 | --- | --- | --- | --- |
-| `projectName` | string | `"smart-doc"` | Project name, used in doc titles and output file names |
-| `sourceRoots` | string[] | `["src"]` | Source roots; relative paths are resolved against the config file's directory |
-| `framework` | string | `"auto"` | `axum` / `actix` / `custom` / `auto` |
-| `serverUrl` | string | `"http://localhost:8080"` | Server address, used in OpenAPI servers |
-| `baseUrl` | string | empty (falls back to `serverUrl`) | Base URL prefix for Postman request URLs |
-| `outputDir` | string | `"target/smart-doc"` | Output directory |
-| `formats` | string[] | `["markdown", "openapi"]` | `markdown` / `html` / `openapi` / `postman` |
-| `exclude` | string[] | `[]` | Path fragments to exclude |
-| `mock.useExampleTag` | bool | `true` | Prefer `@example` values when generating mocks |
-| `mock.maxDepth` | number | `5` | Maximum depth for expanding nested structs |
-| `requestHeaders` | array | `[]` | Global request headers applied to every endpoint; items use the smart-doc keys `name`, `type`, `desc`, `value`, `required` |
+| `project` | `name` / `version` / `description` | `"smart-doc"` / `"1.0.0"` / `""` | Title, OpenAPI `info.version` / `info.description` |
+| `server` | `url` | `"http://localhost:8080"` | Server address used in OpenAPI servers and request examples |
+| `server` | `base_path` | `""` | Prefix prepended to every endpoint path |
+| `scan` | `include` / `exclude` | `["src"]` / `[]` | Source roots and excluded path fragments |
+| `framework` | `name` | `"auto"` | `auto` / `axum` / `actix` / `custom` |
+| `framework` | `routes` / `controller` / `extractors` / `response` / `ignore` | `{}` / `[]` / `{}` / `[]` / `[]` | Used by the `custom` adapter (see below) |
+| `types` | mapping | `{}` | Rust type name -> `"base"` or `"base:format"`; affects Markdown types, OpenAPI `type`/`format` and mock defaults |
+| `output` | `directory` / `formats` / `all_in_one` | `"target/smart-doc"` / `["markdown", "openapi"]` / `true` | Output location and formats |
+| `mock` | `enabled` / `locale` / `use_example_tag` / `max_depth` | `true` / `"en"` / `true` / `5` | Mock example rendering, `@example` preference, nesting depth |
+| `requestHeaders` | array | `[]` | Global request headers for every endpoint (`name`, `type`, `desc`, `value`, `required`) |
 
 CLI options `--format`, `--output-dir` and `--framework` override the corresponding config fields.
 
@@ -111,6 +195,18 @@ CLI options `--format`, `--output-dir` and `--framework` override the correspond
 /// @return List of users
 /// @since 1.0.0
 pub async fn list_users() {}
+```
+
+Per-route request headers are declared with `@header name [required] description`
+(merged with the global `requestHeaders` from the config; route-level headers win
+on a name conflict):
+
+```rust
+/// Export feature flags
+///
+/// @header X-Trace-Id Trace ID used to correlate requests
+/// @header X-Api-Key required API key issued by the console
+pub async fn export_flags() {}
 ```
 
 `@example` on a field is emitted as the example value in docs, OpenAPI and mock data:
@@ -139,15 +235,42 @@ pub async fn get_user() {}
 /// Create or update user
 #[route("/users", method = "POST", method = "PUT")]
 pub async fn save_user() {}
+
+/// Download a file version (`web::Path<T>` struct types and docs come from its fields)
+#[get("/files/{file_id}/versions/{version}")]
+pub async fn download_file_version(_path: web::Path<FileVersionPath>) -> web::Json<ApiResult<String>> {}
+
+/// Search orders (`web::Query<T>` becomes the query parameters)
+#[get("/orders/search")]
+pub async fn search_orders(_query: web::Query<OrderSearchQuery>) -> web::Json<Page<Order>> {}
+
+/// Login with form data (`web::Form<T>` produces a url-encoded body example)
+#[post("/auth/login")]
+pub async fn login(_form: web::Form<LoginForm>) -> web::Json<ApiResult<String>> {}
 ```
 
-### Custom annotations (framework-agnostic, with `framework = "custom"` or `auto`)
+### Custom framework (configuration-driven, `name = "custom"`)
+
+With `[framework]` configured (see `smart-doc.toml.example`), any attribute-macro
+framework can be documented: route macros from `[framework.routes]`, controller
+prefixes from `[framework.controller].macros` (inline `mod` or `impl` block),
+extractor parameters from `[framework.extractors]`, response wrappers from
+`[framework.response]`, and ignored parameter types from `[framework.ignore]`:
 
 ```rust
-/// Get user detail
-#[smart_doc(method = "GET", path = "/users/{id}", tag = "User Management", since = "1.2.0")]
-pub async fn get_user() {}
+#[rest_controller("/users")]
+mod users {
+    /// Create user
+    #[post("/")]
+    pub async fn create_user(
+        _state: State<AppState>,          // ignored (`State` in `framework.ignore.types`)
+        _body: Json<CreateUserReq>,       // `Json = "body"` -> Body-parameters
+    ) -> Result<Json<User>, AppError> {}  // `Result` + `Json` unwrapped -> Response-fields
+}
 ```
+
+The `#[smart_doc(method = "GET", path = "/users/{id}")]` annotation is still
+supported in `custom` and `auto` modes.
 
 ### serde attributes
 
@@ -184,9 +307,9 @@ make clean-docs      # remove example docs output
 
 ## Known Limitations / Roadmap
 
-- axum: `Router::nest` path prefixes are not supported yet; `Path<T>` and header extractors are not extracted yet (JSON bodies, JSON responses and `Query<T>` parameters are)
+- axum: `Router::nest` path prefixes are not supported yet; typed header extractors are not extracted yet (JSON bodies, JSON responses, `Path<T>` and `Query<T>` parameters are)
 - actix-web: `web::resource(...).route(...)` chained declarations are not supported yet
-- Nested generic types inside another generic (e.g. `ApiResult<Page<User>>`) are not flattened recursively yet
+- Typed header extractors (actix `web::Header<T>`, custom `FromRequest` extractors, axum `TypedHeader`) are not parsed; declare per-route headers with the `@header` doc tag and shared ones with `requestHeaders` in the config
 - The `@ignore` tag is not wired into route extraction yet
 - HTML output uses a built-in template; custom templates in `templates/` are not implemented yet
 

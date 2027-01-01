@@ -1,6 +1,6 @@
 // examples/actix-demo/src/models/dto/common.rs
 //
-// Shared DTO wrappers: generic result envelope and pagination container.
+// Shared DTO wrappers: generic result envelope, pagination container and error payload.
 
 use serde::Serialize;
 
@@ -15,6 +15,15 @@ pub struct ApiResult<T> {
     pub data: T,
     /// Error code
     pub code: String,
+}
+
+/// API error payload
+#[derive(Debug, Serialize)]
+pub struct ApiError {
+    /// Error code
+    pub code: String,
+    /// Error message
+    pub message: String,
 }
 
 /// Paginated result

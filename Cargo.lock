@@ -240,6 +240,7 @@ dependencies = [
  "smart-doc-generator",
  "smart-doc-parser",
  "smart-doc-resolver",
+ "syn 2.0.119",
  "toml",
  "walkdir",
 ]

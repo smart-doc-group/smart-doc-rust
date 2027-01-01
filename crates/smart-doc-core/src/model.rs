@@ -72,6 +72,9 @@ pub struct Api {
     /// Group (module / controller)
     pub group: String,
     pub method: HttpMethod,
+    /// Request content type; empty means `application/json`
+    #[serde(default)]
+    pub content_type: String,
     /// Path template, e.g. `/users/{id}`
     pub path: String,
     pub description: String,
@@ -163,6 +166,21 @@ impl TypeRef {
     /// Value type of a map
     pub fn map_value(&self) -> Option<&TypeRef> {
         self.generics.get(1)
+    }
+
+    /// Canonical key of this type reference, e.g. `Page<Product>` or `Option<Vec<User>>`
+    pub fn type_key(&self) -> String {
+        if self.generics.is_empty() {
+            self.name.clone()
+        } else {
+            let generics = self
+                .generics
+                .iter()
+                .map(TypeRef::type_key)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{}<{}>", self.name, generics)
+        }
     }
 }
 
