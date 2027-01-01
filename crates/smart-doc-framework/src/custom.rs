@@ -14,7 +14,10 @@ use smart_doc_parser::ast::extract_fns;
 use smart_doc_parser::attribute::{AttrArgs, attr_name};
 use smart_doc_resolver::SymbolTable;
 
-use crate::adapter::{FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables};
+use crate::adapter::{
+    FrameworkAdapter, fill_doc_meta, group_of, parse_path_variables, request_body_from_fn,
+    responses_from_fn,
+};
 
 /// Custom annotation adapter
 pub struct CustomAdapter;
@@ -28,7 +31,7 @@ impl FrameworkAdapter for CustomAdapter {
         file.content.contains("smart_doc")
     }
 
-    fn extract(&self, file: &ScannedFile, _symbols: &SymbolTable) -> Result<Vec<Api>> {
+    fn extract(&self, file: &ScannedFile, symbols: &SymbolTable) -> Result<Vec<Api>> {
         let default_group = group_of(file);
         let mut apis = Vec::new();
         for func in extract_fns(&file.ast, &file.path) {
@@ -65,6 +68,9 @@ impl FrameworkAdapter for CustomAdapter {
                     ..Default::default()
                 };
                 fill_doc_meta(&mut api, &func.attrs);
+                // Handler signature: `Json<T>` parameters and return types
+                api.request_body = request_body_from_fn(&func, symbols);
+                api.responses = responses_from_fn(&func, symbols);
                 apis.push(api);
             }
         }

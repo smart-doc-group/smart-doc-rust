@@ -79,7 +79,8 @@ impl MockGenerator {
             return Value::Object(map);
         }
         match ty.name.as_str() {
-            "String" | "char" => Value::String("string".to_string()),
+            // smart-doc uses an empty string as the default value for string types
+            "String" | "char" => Value::String(String::new()),
             "bool" => Value::Bool(false),
             "f32" | "f64" => json!(0.0),
             "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64"
@@ -159,8 +160,8 @@ mod tests {
             user,
             json!({
                 "id": 0,
-                "tags": ["string"],
-                "address": { "city": "string" }
+                "tags": [""],
+                "address": { "city": "" }
             })
         );
     }
